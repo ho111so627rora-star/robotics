@@ -314,15 +314,15 @@ class WrsMainController(object):
         return True
 
     def put_in_place(self, place, into_pose):
-        # 指定場所に入れ、all_neutral姿勢を取る。
-        self.change_pose("look_at_near_floor")
-        a = "go_palce" # TODO 不要な変数
-        self.goto_name(place)
-        self.change_pose("all_neutral")
-        self.change_pose(into_pose)
-        gripper.command(1)
+        """投入に使った移動・姿勢・グリッパ指令の成否を返す。"""
+        look_ok = self.change_pose("look_at_near_floor")
+        move_ok = self.goto_name(place)
+        neutral_ok = self.change_pose("all_neutral")
+        pose_ok = self.change_pose(into_pose)
+        release_ok = gripper.command(1)
         rospy.sleep(5.0)
         self.change_pose("all_neutral")
+        return all((look_ok, move_ok, neutral_ok, pose_ok, release_ok))
 
     def pull_out_trofast(self, x, y, z, yaw, pitch, roll):
         # trofastの引き出しを引き出す
@@ -464,36 +464,56 @@ class WrsMainController(object):
             # ("long_table_r", "look_at_tall_table"),
         ]
 
-        total_cnt = 0
+        attempt = 0
+        placement_count = 0
         for plc, pose in hsr_position:
             for _ in range(self.DETECT_CNT):
-                # 移動と視線指示
-                self.goto_name(plc)
-                self.change_pose(pose)
-                gripper.command(0)
+                attempt += 1
+                destination = "bin_a_place" if placement_count % 2 == 0 else "bin_b_place"
+                if self._execute_task1_attempt(attempt, plc, pose, destination):
+                    placement_count += 1
 
-                # 把持対象の有無チェック
-                detected_objs = self.get_latest_detection()
-                graspable_obj = self.get_most_graspable_obj(detected_objs.bboxes)
+    def _execute_task1_attempt(self, attempt, location, pose, destination):
+        """試行結果をログに出し、投入処理まで進んだかを返す。"""
+        stage = "search_position"
+        result = "aborted"
+        label = "-"
+        attempted_destination = "-"
+        try:
+            self.goto_name(location)
+            self.change_pose(pose)
+            gripper.command(0)
 
-                if graspable_obj is None:
-                    rospy.logwarn("Cannot determine object to grasp. Grasping is aborted.")
-                    continue
-                label = graspable_obj["label"]
-                grasp_bbox = graspable_obj["bbox"]
-                # TODO ラベル名を確認するためにコメントアウトを外す
-                # rospy.loginfo("grasp the " + label)
+            stage = "detection"
+            detected_objs = self.get_latest_detection()
+            graspable_obj = self.get_most_graspable_obj(detected_objs.bboxes)
+            if graspable_obj is None:
+                result = "no_candidate"
+                return False
+            label = graspable_obj["label"]
 
-                # 把持対象がある場合は把持関数実施
-                grasp_pos = self.get_grasp_coordinate(grasp_bbox)
-                self.change_pose("grasp_on_table")
-                self.exec_graspable_method(grasp_pos, label)
-                self.change_pose("all_neutral")
+            stage = "grasp_coordinate"
+            grasp_pos = self.get_grasp_coordinate(graspable_obj["bbox"])
+            stage = "grasp"
+            self.change_pose("grasp_on_table")
+            grasp_attempted = self.exec_graspable_method(grasp_pos, label)
+            self.change_pose("all_neutral")
 
-                # binに入れる
-                if total_cnt % 2 == 0:  self.put_in_place("bin_a_place", "put_in_bin")
-                else:  self.put_in_place("bin_b_place", "put_in_bin")
-                total_cnt += 1
+            stage = "placement"
+            attempted_destination = destination
+            placement_ok = self.put_in_place(destination, "put_in_bin")
+            if not grasp_attempted:
+                result = "grasp_rejected"
+            elif not placement_ok:
+                result = "placement_command_failed"
+            else:
+                result = "placement_unverified"
+            return True
+        finally:
+            rospy.loginfo(
+                "Task 1 result attempt=%d location=%s label=%s destination=%s "
+                "result=%s stage=%s score=unverified",
+                attempt, location, label, attempted_destination, result, stage)
 
     def execute_task2a(self):
         """
