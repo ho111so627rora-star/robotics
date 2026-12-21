@@ -313,16 +313,32 @@ class WrsMainController(object):
         method(grasp_pos)
         return True
 
-    def put_in_place(self, place, into_pose):
-        """投入に使った移動・姿勢・グリッパ指令の成否を返す。"""
-        look_ok = self.change_pose("look_at_near_floor")
-        move_ok = self.goto_name(place)
-        neutral_ok = self.change_pose("all_neutral")
-        pose_ok = self.change_pose(into_pose)
-        release_ok = gripper.command(1)
+    def put_in_place(self, place, into_pose, attempt=None):
+        """投入に使った各指令の結果と時刻を記録し、全体の成否を返す。"""
+        commands = (
+            ("look_at_near_floor", self.change_pose, "look_at_near_floor"),
+            ("move_to_destination", self.goto_name, place),
+            ("all_neutral_before_release", self.change_pose, "all_neutral"),
+            ("placement_pose", self.change_pose, into_pose),
+            ("open_gripper", gripper.command, 1),
+        )
+        outcomes = []
+        for name, command, target in commands:
+            started = rospy.Time.now()
+            outcome = "aborted"
+            try:
+                succeeded = bool(command(target))
+                outcomes.append(succeeded)
+                outcome = "ok" if succeeded else "failed"
+            finally:
+                rospy.loginfo(
+                    "Task 1 placement command attempt=%s destination=%s command=%s target=%s "
+                    "result=%s started=%.3f finished=%.3f",
+                    attempt, place, name, target, outcome, started.to_sec(),
+                    rospy.Time.now().to_sec())
         rospy.sleep(5.0)
         self.change_pose("all_neutral")
-        return all((look_ok, move_ok, neutral_ok, pose_ok, release_ok))
+        return all(outcomes)
 
     def pull_out_trofast(self, x, y, z, yaw, pitch, roll):
         # trofastの引き出しを引き出す
@@ -501,7 +517,7 @@ class WrsMainController(object):
 
             stage = "placement"
             attempted_destination = destination
-            placement_ok = self.put_in_place(destination, "put_in_bin")
+            placement_ok = self.put_in_place(destination, "put_in_bin", attempt=attempt)
             if not grasp_attempted:
                 result = "grasp_rejected"
             elif not placement_ok:
