@@ -1,0 +1,12 @@
+# catkin build outputs
+build/
+devel/
+install/
+logs/
+.catkin_tools/profiles/*/packages/
+.catkin_tools/profiles/*/devel_collisions.txt
+.vscode
+__pycache__/
+*.pyc
+# large model weights
+*.pth

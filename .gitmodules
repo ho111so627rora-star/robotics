@@ -1,0 +1,3 @@
+[submodule "src/wrs_detector/modules/mmdetection"]
+	path = src/wrs_detector/modules/mmdetection
+	url = https://github.com/open-mmlab/mmdetection.git
